@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="joif_bg_navy">#FF060E24</color>
+    <color name="joif_surface_navy">#FF0D1B3E</color>
+    <color name="joif_accent_cyan">#FF05A4CE</color>
+</resources>

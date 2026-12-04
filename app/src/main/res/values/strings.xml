@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">JOIF Lab</string>
+    <string name="vpn_channel_name">JOIF Lab Tunnel</string>
+    <string name="vpn_notification_title">JOIF Lab TUN activo</string>
+    <string name="vpn_notification_text">sing-box v1.14.7 · SOCKS5 127.0.0.1:2080</string>
+</resources>

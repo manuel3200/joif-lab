@@ -1,0 +1,10 @@
+JOIF-lab Android Application
+License: GNU General Public License v3.0 or later (SPDX-License-Identifier: GPL-3.0-or-later)
+
+This isolated laboratory application integrates `libbox` from SagerNet/sing-box,
+which is distributed under GPL-3.0-or-later (with the additional naming/association terms
+defined by upstream sing-box). Accordingly, JOIF-lab is maintained separately from any
+closed-source commercial packages and distributed under GPL-3.0-or-later.
+
+Full license text: https://www.gnu.org/licenses/gpl-3.0.txt
+Upstream sing-box license & source: https://github.com/SagerNet/sing-box

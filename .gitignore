@@ -1,0 +1,24 @@
+# Keystore & signing secrets (NEVER commit)
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# Local SDK / IDE / Gradle outputs
+local.properties
+.idea/
+.gradle/
+build/
+app/build/
+.cxx/
+*.iml
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+.externalNativeBuild/
+
+# Native/AAR artifacts (updated once LIBBOX_CONTRACT.md confirms size)
+app/libs/*.aar
