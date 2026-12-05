@@ -23,16 +23,31 @@ val hasReleaseKeystore = keystorePropertiesFile.exists() &&
 android {
     namespace = "com.joif.lab"
     compileSdk = 36
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.joif.lab"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-lab"
+        versionCode = 2
+        versionName = "0.2.0-lab"
 
         ndk {
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
+
+        externalNativeBuild {
+            ndkBuild {
+                arguments += listOf(
+                    "APP_CFLAGS=-O3 -DPKGNAME=com/joif/lab/vpn -DCLSNAME=HevTun2Socks"
+                )
+            }
+        }
+    }
+
+    externalNativeBuild {
+        ndkBuild {
+            path = file("src/main/jni/Android.mk")
         }
     }
 

@@ -4,6 +4,7 @@ import com.joif.lab.model.LabProfile
 import com.joif.lab.model.LabProtocol
 import com.joif.lab.model.LabTransport
 import com.joif.lab.model.MuxProtocol
+import com.joif.lab.model.TunEngineMode
 import com.joif.lab.model.TunStack
 import org.json.JSONObject
 import java.util.UUID
@@ -44,6 +45,7 @@ object ProfileJsonCodec {
             put("hysteria_up_mbps", profile.hysteriaUpMbps)
             put("hysteria_down_mbps", profile.hysteriaDownMbps)
             put("fake_ip_enabled", profile.fakeIpEnabled)
+            put("tun_engine", profile.tunEngine.id)
             put("tun_stack", profile.tunStack.id)
             put("tun_mtu", profile.tunMtu)
             put("direct_dns_server", profile.directDnsServer)
@@ -103,9 +105,10 @@ object ProfileJsonCodec {
             hysteriaUpMbps = obj.optInt("hysteria_up_mbps", 0),
             hysteriaDownMbps = obj.optInt("hysteria_down_mbps", 0),
             fakeIpEnabled = obj.optBoolean("fake_ip_enabled", true),
+            tunEngine = TunEngineMode.fromId(obj.optString("tun_engine")),
             tunStack = TunStack.fromId(obj.optString("tun_stack")),
             tunMtu = obj.optInt("tun_mtu", 1400),
-            directDnsServer = obj.optString("direct_dns_server", "1.1.1.1"),
+            directDnsServer = obj.optString("direct_dns_server", "local"),
             remoteDnsServer = obj.optString("remote_dns_server", "1.1.1.1"),
             socksInboundPort = obj.optInt("socks_inbound_port", 2080),
             preDialerEnabled = obj.optBoolean("pre_dialer_enabled", false),
@@ -135,14 +138,17 @@ object ProfileJsonCodec {
         }
 
         var tunMtu = 1400
+        var tunEngine = TunEngineMode.LIBBOX
         var tunStack = TunStack.GVISOR
         var socksPort = 2080
+        var hasTunInbound = false
         val inbounds = root.optJSONArray("inbounds")
         if (inbounds != null) {
             for (i in 0 until inbounds.length()) {
                 val inbound = inbounds.optJSONObject(i) ?: continue
                 when (inbound.optString("type").lowercase()) {
                     "tun" -> {
+                        hasTunInbound = true
                         tunMtu = inbound.optInt("mtu", 1400)
                         tunStack = TunStack.fromId(inbound.optString("stack"))
                     }
@@ -151,21 +157,43 @@ object ProfileJsonCodec {
                     }
                 }
             }
+            if (!hasTunInbound && socksPort in 1024..65535 && inbounds.length() > 0) {
+                val isOnlySocks = (0 until inbounds.length()).all { idx ->
+                    inbounds.optJSONObject(idx)?.optString("type")?.equals("socks", ignoreCase = true) == true
+                }
+                if (isOnlySocks && root.has("dns")) {
+                    tunEngine = TunEngineMode.HEV_SOCKS5
+                }
+            }
         }
 
         var fakeIpEnabled = true
+        var directDns = "local"
         val dnsServers = root.optJSONObject("dns")?.optJSONArray("servers")
         if (dnsServers != null) {
             fakeIpEnabled = (0 until dnsServers.length()).any { idx ->
                 dnsServers.optJSONObject(idx)?.optString("type") == "fakeip"
             }
+            for (idx in 0 until dnsServers.length()) {
+                val srv = dnsServers.optJSONObject(idx) ?: continue
+                if (srv.optString("tag") == "dns-direct") {
+                    directDns = if (srv.optString("type") == "local") {
+                        "local"
+                    } else {
+                        srv.optString("server", "local").ifBlank { "local" }
+                    }
+                    break
+                }
+            }
         }
 
         val base = parseSingBoxOutbound(selectedOutbound, suggestedName = selectedOutbound.optString("tag"))
         return base.copy(
+            tunEngine = tunEngine,
             tunMtu = tunMtu,
             tunStack = tunStack,
             socksInboundPort = socksPort,
+            directDnsServer = directDns,
             fakeIpEnabled = fakeIpEnabled
         )
     }

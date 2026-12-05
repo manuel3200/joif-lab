@@ -18,6 +18,7 @@ import com.joif.lab.config.ProfileJsonCodec
 import com.joif.lab.config.SingBoxConfigBuilder
 import com.joif.lab.logging.LabLogger
 import com.joif.lab.model.LiveMetrics
+import com.joif.lab.model.TunEngineMode
 import com.joif.lab.model.TunnelState
 import io.nekohasekai.libbox.TunOptions
 import kotlinx.coroutines.CoroutineScope
@@ -46,10 +47,28 @@ class LabVpnService : VpnService() {
     private var activeEngine: SingBoxEngine? = null
 
     @Volatile
+    private var externalTunPfd: ParcelFileDescriptor? = null
+
+    @Volatile
+    private var hevTunnelRunning: Boolean = false
+
+    @Volatile
+    private var activeTunMode: TunEngineMode = TunEngineMode.LIBBOX
+
+    @Volatile
     private var metricsTickerJob: Job? = null
 
     @Volatile
     private var connectedAtMs: Long = 0L
+
+    @Volatile
+    private var prevHevRxBytes: Long = 0L
+
+    @Volatile
+    private var prevHevTxBytes: Long = 0L
+
+    @Volatile
+    private var prevHevSampleMs: Long = 0L
 
     @Volatile
     private var latestRxBps: Long = 0L
@@ -116,6 +135,7 @@ class LabVpnService : VpnService() {
         LabVpnBridge.sessionGen.incrementAndGet()
         LabVpnBridge.socketProtector = null
         metricsTickerJob?.cancel()
+        stopHevAndExternalTun()
         runCatching { activeEngine?.stop() }
         activeEngine = null
         LabVpnBridge.updateState(TunnelState.Disconnected)
@@ -128,23 +148,39 @@ class LabVpnService : VpnService() {
         if (LabVpnBridge.sessionGen.get() != gen) return
 
         runCatching {
-            val profile = ProfileJsonCodec.importFromJson(profileJson)
+            val imported = ProfileJsonCodec.importFromJson(profileJson)
+            // localDNSTransport requiere Android 10 (API 29+); en API 24-28 caer a 1.1.1.1 UDP
+            val profile = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                (imported.directDnsServer.isBlank() ||
+                    imported.directDnsServer.equals("local", ignoreCase = true) ||
+                    imported.directDnsServer.equals("system", ignoreCase = true))
+            ) {
+                imported.copy(directDnsServer = "1.1.1.1")
+            } else {
+                imported
+            }
+
+            val useHev = profile.tunEngine == TunEngineMode.HEV_SOCKS5
+            activeTunMode = profile.tunEngine
+
             val cacheDb = File(filesDir, "cache.db").absolutePath
             val singBoxConfig = SingBoxConfigBuilder.buildFormattedJson(
                 profile = profile,
                 cacheDbPath = cacheDb,
-                includeTunInbound = true
+                includeTunInbound = !useHev
             )
 
             val engine = SingBoxEngine(
                 service = this,
                 serviceScope = serviceScope,
                 onTrafficStats = { rxBps, txBps, rxTotal, txTotal ->
-                    latestRxBps = rxBps
-                    latestTxBps = txBps
-                    latestRxTotal = rxTotal
-                    latestTxTotal = txTotal
-                    publishMetrics()
+                    if (!useHev) {
+                        latestRxBps = rxBps
+                        latestTxBps = txBps
+                        latestRxTotal = rxTotal
+                        latestTxTotal = txTotal
+                        publishMetrics()
+                    }
                 },
                 onNetworkLabelChanged = { label ->
                     latestNetworkLabel = label
@@ -169,6 +205,31 @@ class LabVpnService : VpnService() {
                 return
             }
 
+            if (useHev) {
+                val pfd = establishExternalTun(profile.tunMtu)
+                externalTunPfd = pfd
+                val yamlPath = writeHevConfigFile(
+                    mtu = profile.tunMtu,
+                    socksPort = profile.socksInboundPort
+                )
+                val started = HevTun2Socks.TProxyStartService(yamlPath, pfd.fd)
+                if (!started) {
+                    throw IllegalStateException("HevTun2Socks.TProxyStartService devolvió false")
+                }
+                hevTunnelRunning = true
+                prevHevRxBytes = 0L
+                prevHevTxBytes = 0L
+                prevHevSampleMs = System.currentTimeMillis()
+                LabLogger.i(TAG, "Motor TUN hev-socks5-tunnel (MIT) iniciado -> SOCKS5 127.0.0.1:${profile.socksInboundPort}")
+            }
+
+            if (LabVpnBridge.sessionGen.get() != gen) {
+                stopHevAndExternalTun()
+                engine.stop()
+                activeEngine = null
+                return
+            }
+
             connectedAtMs = System.currentTimeMillis()
             latestRxBps = 0L
             latestTxBps = 0L
@@ -176,16 +237,18 @@ class LabVpnService : VpnService() {
             latestTxTotal = 0L
             startMetricsTicker()
 
+            val engineTag = if (useHev) "hev" else profile.tunStack.id
             LabLogger.i(
                 TAG,
-                "Túnel activo (gen=$gen, ${profile.protocol.displayName}/${profile.transport.id}, SOCKS 127.0.0.1:${profile.socksInboundPort})"
+                "Túnel activo (gen=$gen, tun=${profile.tunEngine.id}/$engineTag, ${profile.protocol.displayName}/${profile.transport.id}, SOCKS 127.0.0.1:${profile.socksInboundPort})"
             )
             LabVpnBridge.updateState(
                 TunnelState.Connected(
                     sessionGen = gen,
                     profileName = profile.name,
                     socksPort = profile.socksInboundPort,
-                    startedAtMs = connectedAtMs
+                    startedAtMs = connectedAtMs,
+                    tunEngineLabel = engineTag
                 )
             )
         }.onFailure { err ->
@@ -200,10 +263,27 @@ class LabVpnService : VpnService() {
         }
     }
 
+    private fun stopHevAndExternalTun() {
+        if (hevTunnelRunning || runCatching { HevTun2Socks.TProxyIsRunning() }.getOrDefault(false)) {
+            hevTunnelRunning = false
+            runCatching { HevTun2Socks.TProxyStopService() }
+                .onFailure { LabLogger.w(TAG, "Error deteniendo HevTun2Socks: ${it.message}") }
+        }
+        val extPfd = externalTunPfd
+        externalTunPfd = null
+        if (extPfd != null) {
+            runCatching { extPfd.close() }
+                .onFailure { LabLogger.w(TAG, "Error cerrando TUN externo: ${it.message}") }
+        }
+    }
+
     private fun stopInternal(stopServiceAfter: Boolean) {
         metricsTickerJob?.cancel()
         metricsTickerJob = null
         LabVpnBridge.socketProtector = null
+
+        // Orden estricto: detener hev-socks5-tunnel antes de cerrar tunFd y detener sing-box
+        stopHevAndExternalTun()
 
         val engine = activeEngine
         activeEngine = null
@@ -217,6 +297,9 @@ class LabVpnService : VpnService() {
         latestTxBps = 0L
         latestRxTotal = 0L
         latestTxTotal = 0L
+        prevHevRxBytes = 0L
+        prevHevTxBytes = 0L
+        prevHevSampleMs = 0L
         publishMetrics()
 
         if (stopServiceAfter) {
@@ -230,10 +313,70 @@ class LabVpnService : VpnService() {
         metricsTickerJob?.cancel()
         metricsTickerJob = serviceScope.launch {
             while (isActive) {
+                if (activeTunMode == TunEngineMode.HEV_SOCKS5 && hevTunnelRunning) {
+                    val stats = runCatching { HevTun2Socks.TProxyGetStats() }.getOrNull()
+                    if (stats != null && stats.size >= 4) {
+                        val txBytes = stats[1].coerceAtLeast(0L)
+                        val rxBytes = stats[3].coerceAtLeast(0L)
+                        val now = System.currentTimeMillis()
+                        val elapsedMs = (now - prevHevSampleMs).coerceAtLeast(1L)
+                        if (prevHevSampleMs > 0L) {
+                            val dRx = (rxBytes - prevHevRxBytes).coerceAtLeast(0L)
+                            val dTx = (txBytes - prevHevTxBytes).coerceAtLeast(0L)
+                            latestRxBps = (dRx * 1000L) / elapsedMs
+                            latestTxBps = (dTx * 1000L) / elapsedMs
+                        }
+                        latestRxTotal = rxBytes
+                        latestTxTotal = txBytes
+                        prevHevRxBytes = rxBytes
+                        prevHevTxBytes = txBytes
+                        prevHevSampleMs = now
+                    }
+                }
                 publishMetrics()
                 delay(1_500L)
             }
         }
+    }
+
+    private fun writeHevConfigFile(mtu: Int, socksPort: Int): String {
+        val yamlFile = File(cacheDir, "hev-socks5.yaml")
+        val safeMtu = mtu.coerceIn(1280, 9000)
+        val yaml = buildString {
+            appendLine("tunnel:")
+            appendLine("  name: tun0")
+            appendLine("  mtu: $safeMtu")
+            appendLine("  ipv4: 172.19.0.1")
+            appendLine("  ipv6: 'fdfe:dcba:9876::1'")
+            appendLine("socks5:")
+            appendLine("  port: $socksPort")
+            appendLine("  address: 127.0.0.1")
+            appendLine("  udp: 'udp'")
+            appendLine("misc:")
+            appendLine("  log-file: stderr")
+            appendLine("  log-level: warn")
+        }
+        yamlFile.writeText(yaml, Charsets.UTF_8)
+        return yamlFile.absolutePath
+    }
+
+    private fun establishExternalTun(mtu: Int): ParcelFileDescriptor {
+        val safeMtu = mtu.coerceIn(1280, 9000)
+        val builder = Builder()
+            .setSession("JOIF Lab Tunnel (HEV)")
+            .setMtu(safeMtu)
+            .addAddress("172.19.0.1", 30)
+            .addAddress("fdfe:dcba:9876::1", 126)
+            .addRoute("0.0.0.0", 0)
+            .addRoute("::", 0)
+            .addDnsServer("172.19.0.2")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+
+        return builder.establish()
+            ?: throw IllegalStateException("VpnService.Builder.establish() devolvió null")
     }
 
     private fun publishMetrics() {

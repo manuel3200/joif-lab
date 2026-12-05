@@ -63,6 +63,8 @@ class SingBoxConfigBuilderTest {
         val dns = root.getJSONObject("dns")
         val servers = dns.getJSONArray("servers")
         assertEquals(3, servers.length())
+        assertEquals("local", servers.getJSONObject(0).getString("type"))
+        assertFalse(servers.getJSONObject(0).has("server"))
         assertEquals("fakeip", servers.getJSONObject(2).getString("type"))
         assertTrue(dns.getBoolean("reverse_mapping"))
         assertFalse(dns.has("independent_cache"))
@@ -203,5 +205,36 @@ class SingBoxConfigBuilderTest {
         assertEquals(2, dns.getJSONArray("servers").length())
         assertEquals(0, dns.getJSONArray("rules").length())
         assertFalse(root.getJSONObject("experimental").getJSONObject("cache_file").getBoolean("store_fakeip"))
+    }
+
+    @Test
+    fun `explicit udp direct dns and external tun socks-only mode build cleanly`() {
+        val profile = LabProfile(
+            protocol = LabProtocol.VLESS,
+            server = "203.0.113.10",
+            serverPort = 443,
+            uuid = testUuid,
+            transport = LabTransport.TLS,
+            tlsEnabled = true,
+            multiplexEnabled = false,
+            directDnsServer = "1.1.1.1",
+            socksInboundPort = 2080
+        )
+
+        val root = SingBoxConfigBuilder.build(
+            profile = profile,
+            cacheDbPath = "/tmp/cache.db",
+            includeTunInbound = false
+        )
+
+        val inbounds = root.getJSONArray("inbounds")
+        assertEquals(1, inbounds.length())
+        assertEquals("socks", inbounds.getJSONObject(0).getString("type"))
+        assertEquals(2080, inbounds.getJSONObject(0).getInt("listen_port"))
+
+        val dnsDirect = root.getJSONObject("dns").getJSONArray("servers").getJSONObject(0)
+        assertEquals("dns-direct", dnsDirect.getString("tag"))
+        assertEquals("udp", dnsDirect.getString("type"))
+        assertEquals("1.1.1.1", dnsDirect.getString("server"))
     }
 }

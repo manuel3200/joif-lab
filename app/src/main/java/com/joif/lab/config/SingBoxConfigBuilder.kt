@@ -41,11 +41,20 @@ object SingBoxConfigBuilder {
     }
 
     private fun buildDns(profile: LabProfile): JSONObject {
+        val directDns = profile.directDnsServer.trim()
+        val useLocalDns = directDns.isBlank() ||
+            directDns.equals("local", ignoreCase = true) ||
+            directDns.equals("system", ignoreCase = true)
+
         val servers = JSONArray().apply {
             put(JSONObject().apply {
                 put("tag", "dns-direct")
-                put("type", "udp")
-                put("server", profile.directDnsServer.trim().ifBlank { "1.1.1.1" })
+                if (useLocalDns) {
+                    put("type", "local")
+                } else {
+                    put("type", "udp")
+                    put("server", directDns)
+                }
             })
             put(JSONObject().apply {
                 put("tag", "dns-remote")

@@ -4,6 +4,7 @@ import com.joif.lab.model.LabProfile
 import com.joif.lab.model.LabProtocol
 import com.joif.lab.model.LabTransport
 import com.joif.lab.model.MuxProtocol
+import com.joif.lab.model.TunEngineMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,7 +29,9 @@ class ProfileJsonCodecTest {
             multiplexEnabled = true,
             muxProtocol = MuxProtocol.SMUX,
             fakeIpEnabled = true,
+            tunEngine = TunEngineMode.HEV_SOCKS5,
             tunMtu = 1400,
+            directDnsServer = "local",
             socksInboundPort = 2080
         )
 
@@ -44,6 +47,8 @@ class ProfileJsonCodecTest {
         assertEquals(original.wsHost, parsed.wsHost)
         assertEquals(original.multiplexEnabled, parsed.multiplexEnabled)
         assertEquals(original.muxProtocol, parsed.muxProtocol)
+        assertEquals(TunEngineMode.HEV_SOCKS5, parsed.tunEngine)
+        assertEquals("local", parsed.directDnsServer)
     }
 
     @Test
@@ -97,5 +102,29 @@ class ProfileJsonCodecTest {
         assertTrue(imported.tlsEnabled)
         assertTrue(imported.tlsInsecure)
         assertEquals("sni.example.invalid", imported.tlsServerName)
+    }
+
+    @Test
+    fun `import detects external hev socks5 mode when sing-box config omits tun inbound`() {
+        val profile = LabProfile(
+            name = "HEV Mode",
+            protocol = LabProtocol.VMESS,
+            server = "203.0.113.10",
+            serverPort = 443,
+            uuid = "33333333-3333-4333-8333-333333333333",
+            transport = LabTransport.TLS,
+            tlsEnabled = true,
+            directDnsServer = "local",
+            socksInboundPort = 2080
+        )
+        val noTunJson = SingBoxConfigBuilder.buildFormattedJson(
+            profile = profile,
+            cacheDbPath = "/tmp/cache.db",
+            includeTunInbound = false
+        )
+        val imported = ProfileJsonCodec.importFromJson(noTunJson)
+        assertEquals(TunEngineMode.HEV_SOCKS5, imported.tunEngine)
+        assertEquals("local", imported.directDnsServer)
+        assertEquals(2080, imported.socksInboundPort)
     }
 }

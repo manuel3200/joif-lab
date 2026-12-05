@@ -236,17 +236,31 @@ class SingBoxEngine(
         val active = connectivityManager.activeNetwork
         if (active != null) {
             val activeCaps = runCatching { connectivityManager.getNetworkCapabilities(active) }.getOrNull()
-            if (activeCaps != null && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            if (activeCaps != null &&
+                !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            ) {
                 return active
             }
         }
         @Suppress("DEPRECATION")
-        return connectivityManager.allNetworks.firstOrNull { net ->
-            val caps = runCatching { connectivityManager.getNetworkCapabilities(net) }.getOrNull()
-            caps != null &&
-                !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val candidates = connectivityManager.allNetworks.mapNotNull { net ->
+            val caps = runCatching { connectivityManager.getNetworkCapabilities(net) }.getOrNull() ?: return@mapNotNull null
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            ) {
+                return@mapNotNull null
+            }
+            val score = (if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 100 else 0) +
+                when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 30
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 20
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 10
+                    else -> 0
+                }
+            net to score
         }
+        return candidates.maxByOrNull { it.second }?.first
     }
 
     private inner class AndroidPlatformBridge : PlatformInterface {
@@ -286,16 +300,16 @@ class SingBoxEngine(
                 override fun onAvailable(network: Network) {
                     val caps = runCatching { connectivityManager.getNetworkCapabilities(network) }.getOrNull()
                     if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
-                    currentActiveNetwork = network
-                    dispatchDefaultInterfaceUpdate(network)
+                    val best = findBestNonVpnNetwork() ?: network
+                    currentActiveNetwork = best
+                    dispatchDefaultInterfaceUpdate(best)
                 }
 
                 override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                     if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-                    if (currentActiveNetwork == null || currentActiveNetwork == network) {
-                        currentActiveNetwork = network
-                        dispatchDefaultInterfaceUpdate(network)
-                    }
+                    val best = findBestNonVpnNetwork() ?: network
+                    currentActiveNetwork = best
+                    dispatchDefaultInterfaceUpdate(best)
                 }
 
                 override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
@@ -305,10 +319,9 @@ class SingBoxEngine(
                 }
 
                 override fun onLost(network: Network) {
-                    if (currentActiveNetwork == network) {
-                        currentActiveNetwork = findBestNonVpnNetwork()
-                        dispatchDefaultInterfaceUpdate(currentActiveNetwork)
-                    }
+                    val best = findBestNonVpnNetwork()
+                    currentActiveNetwork = best
+                    dispatchDefaultInterfaceUpdate(best)
                 }
             }
 

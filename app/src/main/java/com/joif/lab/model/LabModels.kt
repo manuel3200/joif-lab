@@ -36,6 +36,16 @@ enum class MuxProtocol(val id: String, val displayName: String) {
     }
 }
 
+enum class TunEngineMode(val id: String, val displayName: String) {
+    LIBBOX("libbox", "libbox Integrado"),
+    HEV_SOCKS5("hev_socks5", "hev-socks5-tunnel (MIT → SOCKS5)");
+
+    companion object {
+        fun fromId(id: String?): TunEngineMode =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) } ?: LIBBOX
+    }
+}
+
 enum class TunStack(val id: String, val displayName: String) {
     GVISOR("gvisor", "gVisor"),
     MIXED("mixed", "Mixed"),
@@ -77,9 +87,10 @@ data class LabProfile(
     val hysteriaUpMbps: Int = 0,
     val hysteriaDownMbps: Int = 0,
     val fakeIpEnabled: Boolean = true,
+    val tunEngine: TunEngineMode = TunEngineMode.LIBBOX,
     val tunStack: TunStack = TunStack.GVISOR,
     val tunMtu: Int = 1400,
-    val directDnsServer: String = "1.1.1.1",
+    val directDnsServer: String = "local",
     val remoteDnsServer: String = "1.1.1.1",
     val socksInboundPort: Int = 2080,
     val preDialerEnabled: Boolean = false,
@@ -100,7 +111,8 @@ sealed class TunnelState {
         val sessionGen: Long,
         val profileName: String,
         val socksPort: Int,
-        val startedAtMs: Long
+        val startedAtMs: Long,
+        val tunEngineLabel: String = "libbox"
     ) : TunnelState()
     data class Stopping(val sessionGen: Long) : TunnelState()
     data class Error(val message: String) : TunnelState()

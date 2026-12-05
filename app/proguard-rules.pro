@@ -12,6 +12,7 @@
 -keep class * implements io.nekohasekai.libbox.PlatformInterface { *; }
 -keep class com.joif.lab.vpn.SingBoxEngine { *; }
 -keep class com.joif.lab.vpn.LabVpnService { *; }
+-keep class com.joif.lab.vpn.HevTun2Socks { *; }
 
 # Strip debug/verbose Android Log calls in release
 -assumenosideeffects class android.util.Log {

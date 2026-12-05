@@ -232,7 +232,11 @@ class LabViewModel(application: Application) : AndroidViewModel(application) {
             return "// Perfil inválido:\n// " + validation.errors.joinToString("\n// ")
         }
         val cachePath = File(getApplication<Application>().filesDir, "cache.db").absolutePath
-        val raw = SingBoxConfigBuilder.buildFormattedJson(profile, cachePath)
+        val raw = SingBoxConfigBuilder.buildFormattedJson(
+            profile = profile,
+            cacheDbPath = cachePath,
+            includeTunInbound = profile.tunEngine != com.joif.lab.model.TunEngineMode.HEV_SOCKS5
+        )
         val secrets = listOf(profile.uuid, profile.password).filter { it.isNotBlank() }
         return LogSanitizer.sanitize(raw, secrets)
     }

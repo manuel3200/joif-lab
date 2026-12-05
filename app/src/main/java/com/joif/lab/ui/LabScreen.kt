@@ -78,6 +78,7 @@ import com.joif.lab.model.LabProfile
 import com.joif.lab.model.LabProtocol
 import com.joif.lab.model.LabTransport
 import com.joif.lab.model.MuxProtocol
+import com.joif.lab.model.TunEngineMode
 import com.joif.lab.model.TunStack
 import com.joif.lab.model.TunnelState
 import com.joif.lab.ui.theme.LabColors
@@ -220,7 +221,7 @@ private fun LabHeaderBar(
     val (statusLabel, statusColor) = when (tunnelState) {
         is TunnelState.Disconnected -> "DESCONECTADO" to LabColors.TextSecondary
         is TunnelState.Connecting -> "CONECTANDO…" to LabColors.Warning
-        is TunnelState.Connected -> "ACTIVO · :${tunnelState.socksPort}" to LabColors.Success
+        is TunnelState.Connected -> "ACTIVO · ${tunnelState.tunEngineLabel} · :${tunnelState.socksPort}" to LabColors.Success
         is TunnelState.Stopping -> "DETENIENDO…" to LabColors.Warning
         is TunnelState.Error -> "ERROR" to LabColors.Danger
     }
@@ -247,7 +248,7 @@ private fun LabHeaderBar(
                         color = LabColors.TextPrimary
                     )
                     Text(
-                        text = "${profile.name} (${profile.protocol.displayName} · ${profile.transport.id})",
+                        text = "${profile.name} (${profile.tunEngine.id} · ${profile.protocol.displayName} · ${profile.transport.id})",
                         style = MaterialTheme.typography.bodyMedium,
                         color = LabColors.TextSecondary,
                         maxLines = 1,
@@ -318,7 +319,7 @@ private fun LabHeaderBar(
                     )
                 } else {
                     Text(
-                        text = "GPL-3.0-or-later · libbox aislado",
+                        text = "GPL-3.0 + MIT hev · v0.2.0-lab",
                         style = MaterialTheme.typography.labelSmall,
                         color = LabColors.TextSecondary
                     )
@@ -788,20 +789,65 @@ private fun ProfileEditorTab(
 
         // TUN, DNS & Pre-Dialer Lab Options
         LabCard(title = "TUN, DNS (FakeIP) y Pre-Dialer HTTP") {
+            Text(
+                text = "Motor TUN",
+                style = MaterialTheme.typography.bodyMedium,
+                color = LabColors.TextSecondary
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TunEngineMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = profile.tunEngine == mode,
+                        onClick = { onUpdateProfile { it.copy(tunEngine = mode) } },
+                        label = { Text(mode.displayName) }
+                    )
+                }
+            }
+            if (profile.tunEngine == TunEngineMode.HEV_SOCKS5) {
+                Text(
+                    text = "Modo aislado: hev-socks5-tunnel (C/lwIP) envía TCP+UDP por SOCKS5 127.0.0.1:${profile.socksInboundPort} hacia libbox (sin tun-in).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LabColors.AccentGlow
+                )
+            } else {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TunStack.entries.forEach { st ->
+                        FilterChip(
+                            selected = profile.tunStack == st,
+                            onClick = { onUpdateProfile { it.copy(tunStack = st) } },
+                            label = { Text("Stack: ${st.displayName}") }
+                        )
+                    }
+                }
+            }
             SwitchRow(
                 label = "FakeIP + cache_file persistente (cache.db)",
                 checked = profile.fakeIpEnabled,
                 onCheckedChange = { v -> onUpdateProfile { it.copy(fakeIpEnabled = v) } }
             )
+            Text(
+                text = "DNS Directo (para resolver servidor/VPS)",
+                style = MaterialTheme.typography.bodyMedium,
+                color = LabColors.TextSecondary
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TunStack.entries.forEach { st ->
-                    FilterChip(
-                        selected = profile.tunStack == st,
-                        onClick = { onUpdateProfile { it.copy(tunStack = st) } },
-                        label = { Text("Stack: ${st.displayName}") }
-                    )
-                }
+                FilterChip(
+                    selected = profile.directDnsServer.equals("local", ignoreCase = true) ||
+                        profile.directDnsServer.isBlank(),
+                    onClick = { onUpdateProfile { it.copy(directDnsServer = "local") } },
+                    label = { Text("Sistema Android (local)") }
+                )
+                FilterChip(
+                    selected = profile.directDnsServer.trim() == "1.1.1.1",
+                    onClick = { onUpdateProfile { it.copy(directDnsServer = "1.1.1.1") } },
+                    label = { Text("1.1.1.1 (UDP)") }
+                )
             }
+            LabTextField(
+                label = "DNS Directo ('local' o IP UDP)",
+                value = profile.directDnsServer,
+                onValueChange = { v -> onUpdateProfile { it.copy(directDnsServer = v) } }
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LabTextField(
                     label = "TUN MTU",
